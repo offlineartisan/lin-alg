@@ -514,3 +514,210 @@ fn test_simd_pack_vec3() {
         assert!((expected_1[i] - unpacked_1[i]).z.abs() < f32::EPSILON);
     }
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn test_simd_pack_unpack_boundaries_and_padding() {
+    // Vec3x8: empty, single, lanes-1, exact, lanes+1, multi-chunk with remainder
+    for &n in &[0usize, 1, 7, 8, 9, 16, 19] {
+        let mut src: Vec<f32::Vec3> = (0..n)
+            .map(|i| f32::Vec3::new(i as f32 + 0.25, -(i as f32) - 0.5, (i * 3) as f32))
+            .collect();
+        if n >= 1 {
+            src[0].x = -0.0;
+        }
+        let (packed, valid) = pack_vec3x8(&src);
+        let expected_chunks = n.div_ceil(8);
+        let expected_valid = if n % 8 == 0 { 8 } else { n % 8 };
+        assert_eq!(packed.len(), expected_chunks);
+        assert_eq!(valid, expected_valid);
+
+        if let Some(last) = packed.last() {
+            let arr = last.to_array();
+            for lane in valid..8 {
+                assert_eq!(arr[lane].x.to_bits(), 0.0f32.to_bits());
+                assert_eq!(arr[lane].y.to_bits(), 0.0f32.to_bits());
+                assert_eq!(arr[lane].z.to_bits(), 0.0f32.to_bits());
+            }
+        }
+
+        let unpacked = f32::unpack_vec3x8(&packed, n);
+        assert_eq!(unpacked.len(), n);
+        for (a, b) in src.iter().zip(unpacked.iter()) {
+            assert_eq!(a.x.to_bits(), b.x.to_bits());
+            assert_eq!(a.y.to_bits(), b.y.to_bits());
+            assert_eq!(a.z.to_bits(), b.z.to_bits());
+        }
+    }
+
+    // Quaternionx8: verify tail padding is identity (1, 0, 0, 0)
+    for &n in &[0usize, 1, 7, 8, 11] {
+        let src: Vec<f32::Quaternion> = (0..n)
+            .map(|i| f32::Quaternion::new(1.0 + i as f32, 0.25, -0.5, 0.75))
+            .collect();
+        let (packed, valid) = f32::pack_quaternionx8(&src);
+        assert_eq!(packed.len(), n.div_ceil(8));
+        assert_eq!(valid, if n % 8 == 0 { 8 } else { n % 8 });
+        if let Some(last) = packed.last() {
+            let arr = last.to_array();
+            for lane in valid..8 {
+                assert_eq!(arr[lane], f32::Quaternion::new_identity());
+            }
+        }
+        let unpacked = f32::unpack_quaternionx8(&packed, n);
+        assert_eq!(unpacked, src);
+    }
+
+    // f64 pack_x4 / pack_x8 and f32 pack_x16
+    for &n in &[0usize, 1, 3, 4, 5, 17] {
+        let src64: Vec<f64> = (0..n).map(|i| i as f64 * 1.5 - 3.0).collect();
+        let (p4, v4) = f64::pack_x4(&src64);
+        assert_eq!(p4.len(), n.div_ceil(4));
+        assert_eq!(v4, if n % 4 == 0 { 4 } else { n % 4 });
+        if let Some(last) = p4.last() {
+            for lane in v4..4 {
+                assert_eq!(last.to_array()[lane].to_bits(), 0.0f64.to_bits());
+            }
+        }
+        assert_eq!(f64::unpack_x4(&p4, n), src64);
+
+        let src32: Vec<f32> = (0..n).map(|i| i as f32 * 0.5).collect();
+        let (p16, v16) = f32::pack_x16(&src32);
+        assert_eq!(p16.len(), n.div_ceil(16));
+        assert_eq!(v16, if n % 16 == 0 { 16 } else { n % 16 });
+        if let Some(last) = p16.last() {
+            for lane in v16..16 {
+                assert_eq!(last.to_array()[lane].to_bits(), 0.0f32.to_bits());
+            }
+        }
+        assert_eq!(f32::unpack_x16(&p16, n), src32);
+    }
+
+    // pack_slice, pack_slice_noncopy, unpack_slice
+    for &n in &[0usize, 1, 3, 4, 7] {
+        let copy_src: Vec<i32> = (0..n).map(|i| i as i32 + 10).collect();
+        let (pc, vc) = pack_slice::<i32, 4>(&copy_src);
+        assert_eq!(pc.len(), n.div_ceil(4));
+        assert_eq!(vc, if n % 4 == 0 { 4 } else { n % 4 });
+        if let Some(last) = pc.last() {
+            for lane in vc..4 {
+                assert_eq!(last[lane], 0);
+            }
+        }
+        assert_eq!(f32::unpack_slice(&pc, n), copy_src);
+
+        let noncopy_src: Vec<String> = (0..n).map(|i| format!("v{i}")).collect();
+        let (pn, vn) = f32::pack_slice_noncopy::<String, 4>(&noncopy_src);
+        assert_eq!(pn.len(), n.div_ceil(4));
+        assert_eq!(vn, if n % 4 == 0 { 4 } else { n % 4 });
+        for i in 0..n {
+            assert_eq!(pn[i / 4][i % 4], noncopy_src[i]);
+        }
+        if let Some(last) = pn.last() {
+            for lane in vn..4 {
+                assert_eq!(last[lane], "");
+            }
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn test_simd_sqrt_bit_exact_direct_and_dispatched() {
+    crate::simd_dispatch! {
+        fn sqrt_x8(v: f32x8) -> f32x8 {
+            v.sqrt()
+        }
+    }
+    crate::simd_dispatch! {
+        fn sqrt_x16(v: f32::f32x16) -> f32::f32x16 {
+            v.sqrt()
+        }
+    }
+    crate::simd_dispatch! {
+        fn sqrt_64x4(v: f64::f64x4) -> f64::f64x4 {
+            v.sqrt()
+        }
+    }
+    crate::simd_dispatch! {
+        fn sqrt_64x8(v: f64::f64x8) -> f64::f64x8 {
+            v.sqrt()
+        }
+    }
+
+    let check_f32 = |got: &[f32], src: &[f32]| {
+        for (&g, &s) in got.iter().zip(src.iter()) {
+            let expected = s.sqrt();
+            if expected.is_nan() {
+                assert!(g.is_nan(), "expected NaN for sqrt({s}), got {g}");
+            } else {
+                assert_eq!(g.to_bits(), expected.to_bits(), "mismatch for sqrt({s})");
+            }
+        }
+    };
+    let check_f64 = |got: &[f64], src: &[f64]| {
+        for (&g, &s) in got.iter().zip(src.iter()) {
+            let expected = s.sqrt();
+            if expected.is_nan() {
+                assert!(g.is_nan(), "expected NaN for sqrt({s}), got {g}");
+            } else {
+                assert_eq!(g.to_bits(), expected.to_bits(), "mismatch for sqrt({s})");
+            }
+        }
+    };
+
+    let s32_8 = [
+        0.0f32,
+        -0.0,
+        1.0,
+        2.0,
+        f32::MIN_POSITIVE,
+        f32::from_bits(1),
+        f32::INFINITY,
+        -1.0,
+    ];
+    let v32_8 = f32x8::from_array(s32_8);
+    check_f32(&v32_8.sqrt().to_array(), &s32_8);
+    check_f32(&sqrt_x8(v32_8).to_array(), &s32_8);
+
+    let s32_16 = [
+        0.0f32,
+        -0.0,
+        1.0,
+        2.0,
+        f32::MIN_POSITIVE,
+        f32::from_bits(1),
+        f32::INFINITY,
+        -1.0,
+        f32::MAX,
+        0.25,
+        9.0,
+        1e-20,
+        1e20,
+        f32::NAN,
+        -f32::INFINITY,
+        3.1415927,
+    ];
+    let v32_16 = f32::f32x16::from_array(s32_16);
+    check_f32(&v32_16.sqrt().to_array(), &s32_16);
+    check_f32(&sqrt_x16(v32_16).to_array(), &s32_16);
+
+    let s64_4 = [0.0f64, -0.0, f64::from_bits(1), f64::INFINITY];
+    let v64_4 = f64::f64x4::from_array(s64_4);
+    check_f64(&v64_4.sqrt().to_array(), &s64_4);
+    check_f64(&sqrt_64x4(v64_4).to_array(), &s64_4);
+
+    let s64_8 = [
+        0.0f64,
+        -0.0,
+        1.0,
+        2.0,
+        f64::MIN_POSITIVE,
+        f64::from_bits(1),
+        f64::INFINITY,
+        -1.0,
+    ];
+    let v64_8 = f64::f64x8::from_array(s64_8);
+    check_f64(&v64_8.sqrt().to_array(), &s64_8);
+    check_f64(&sqrt_64x8(v64_8).to_array(), &s64_8);
+}

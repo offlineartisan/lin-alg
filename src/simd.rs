@@ -116,9 +116,9 @@ macro_rules! create_simd {
                 let z_vals: [$f; $lanes] = std::array::from_fn(|i| arr[i].z);
 
                 Self {
-                    x: $fx::from_slice(&x_vals),
-                    y: $fx::from_slice(&y_vals),
-                    z: $fx::from_slice(&z_vals),
+                    x: $fx::from_array(x_vals),
+                    y: $fx::from_array(y_vals),
+                    z: $fx::from_array(z_vals),
                 }
             }
 
@@ -128,9 +128,9 @@ macro_rules! create_simd {
                 let z_vals: [$f; $lanes] = std::array::from_fn(|i| slice[i].z);
 
                 Self {
-                    x: $fx::from_slice(&x_vals),
-                    y: $fx::from_slice(&y_vals),
-                    z: $fx::from_slice(&z_vals),
+                    x: $fx::from_array(x_vals),
+                    y: $fx::from_array(y_vals),
+                    z: $fx::from_array(z_vals),
                 }
             }
 
@@ -181,10 +181,10 @@ macro_rules! create_simd {
                 let w_vals: [$f; $lanes] = std::array::from_fn(|i| arr[i].w);
 
                 Self {
-                    x: $fx::from_slice(&x_vals),
-                    y: $fx::from_slice(&y_vals),
-                    z: $fx::from_slice(&z_vals),
-                    w: $fx::from_slice(&w_vals),
+                    x: $fx::from_array(x_vals),
+                    y: $fx::from_array(y_vals),
+                    z: $fx::from_array(z_vals),
+                    w: $fx::from_array(w_vals),
                 }
             }
 
@@ -195,10 +195,10 @@ macro_rules! create_simd {
                 let w_vals: [$f; $lanes] = std::array::from_fn(|i| slice[i].w);
 
                 Self {
-                    x: $fx::from_slice(&x_vals),
-                    y: $fx::from_slice(&y_vals),
-                    z: $fx::from_slice(&z_vals),
-                    w: $fx::from_slice(&w_vals),
+                    x: $fx::from_array(x_vals),
+                    y: $fx::from_array(y_vals),
+                    z: $fx::from_array(z_vals),
+                    w: $fx::from_array(w_vals),
                 }
             }
 
@@ -285,10 +285,10 @@ macro_rules! create_simd {
                 }
 
                 Self {
-                    w: $fx::from_slice(&w_arr),
-                    x: $fx::from_slice(&x_arr),
-                    y: $fx::from_slice(&y_arr),
-                    z: $fx::from_slice(&z_arr),
+                    w: $fx::from_array(w_arr),
+                    x: $fx::from_array(x_arr),
+                    y: $fx::from_array(y_arr),
+                    z: $fx::from_array(z_arr),
                 }
             }
 
@@ -306,10 +306,10 @@ macro_rules! create_simd {
                 }
 
                 Self {
-                    w: $fx::from_slice(&w_arr),
-                    x: $fx::from_slice(&x_arr),
-                    y: $fx::from_slice(&y_arr),
-                    z: $fx::from_slice(&z_arr),
+                    w: $fx::from_array(w_arr),
+                    x: $fx::from_array(x_arr),
+                    y: $fx::from_array(y_arr),
+                    z: $fx::from_array(z_arr),
                 }
             }
 
@@ -378,28 +378,22 @@ macro_rules! create_simd {
             /// Returns (packed_values, lanes valid in last chunk)
             /// pack_vec3
             pub fn [<pack_ $vec3_name>](vecs: &[Vec3]) -> (Vec<$vec3_ty>, usize) {
-                let remainder = vecs.len() % $lanes;
-                let padding_needed = if remainder == 0 {
-                    0
+                let chunks = vecs.chunks_exact($lanes);
+                let rem = chunks.remainder();
+                let mut data = Vec::with_capacity(chunks.len() + usize::from(!rem.is_empty()));
+                data.extend(chunks.map(|chunk| {
+                    let arr: [Vec3; $lanes] = chunk.try_into().unwrap();
+                    $vec3_ty::from_array(arr)
+                }));
+
+                let valid_lanes_last_chunk = if rem.is_empty() {
+                    $lanes
                 } else {
-                    $lanes - remainder
+                    let mut tail = [Vec3::new_zero(); $lanes];
+                    tail[..rem.len()].copy_from_slice(rem);
+                    data.push($vec3_ty::from_array(tail));
+                    rem.len()
                 };
-
-                let mut padded = Vec::with_capacity(vecs.len() + padding_needed);
-                padded.extend_from_slice(vecs);
-                padded.extend((0..padding_needed).map(|_| Vec3::new_zero()));
-
-                // Now `padded.len()` is a multiple of x, so chunks_exact(x) will consume it fully.
-                let data = padded
-                    .chunks_exact($lanes)
-                    .map(|chunk| {
-                        // Convert the slice chunk into an array of x Vec3 elements.
-                        let arr: [Vec3; $lanes] = chunk.try_into().unwrap();
-                        $vec3_ty::from_array(arr)
-                    })
-                    .collect();
-
-                let valid_lanes_last_chunk = if remainder == 0 { $lanes } else { remainder };
 
                 (data, valid_lanes_last_chunk)
             }
@@ -432,28 +426,22 @@ macro_rules! create_simd {
             ///
             /// Returns (packed_values, lanes valid in last chunk)
             pub fn [<pack_ $quat_name>](vals: &[Quaternion]) -> (Vec<$quat_ty>, usize) {
-                let remainder = vals.len() % $lanes;
-                let padding_needed = if remainder == 0 {
-                    0
+                let chunks = vals.chunks_exact($lanes);
+                let rem = chunks.remainder();
+                let mut data = Vec::with_capacity(chunks.len() + usize::from(!rem.is_empty()));
+                data.extend(chunks.map(|chunk| {
+                    let arr: [Quaternion; $lanes] = chunk.try_into().unwrap();
+                    $quat_ty::from_array(arr)
+                }));
+
+                let valid_lanes_last_chunk = if rem.is_empty() {
+                    $lanes
                 } else {
-                    $lanes - remainder
+                    let mut tail = [Quaternion::new_identity(); $lanes];
+                    tail[..rem.len()].copy_from_slice(rem);
+                    data.push($quat_ty::from_array(tail));
+                    rem.len()
                 };
-
-                let mut padded = Vec::with_capacity(vals.len() + padding_needed);
-                padded.extend_from_slice(vals);
-                padded.extend((0..padding_needed).map(|_| Quaternion::new_identity()));
-
-                // Now `padded.len()` is a multiple of x, so chunks_exact(x) will consume it fully.
-                let data = padded
-                    .chunks_exact($lanes)
-                    .map(|chunk| {
-                        // Convert the slice chunk into an array of x Vec3 elements.
-                        let arr: [Quaternion; $lanes] = chunk.try_into().unwrap();
-                        $quat_ty::from_array(arr)
-                    })
-                    .collect();
-
-                let valid_lanes_last_chunk = if remainder == 0 { $lanes } else { remainder };
 
                 (data, valid_lanes_last_chunk)
             }
@@ -486,24 +474,19 @@ macro_rules! create_simd {
             ///
             /// Returns (packed_values, lanes valid in last chunk)
             pub fn [<pack_x $lanes>](vals: &[$f]) -> (Vec<$fx>, usize) {
-                let remainder = vals.len() % $lanes;
-                let padding_needed = if remainder == 0 {
-                    0
+                let chunks = vals.chunks_exact($lanes);
+                let rem = chunks.remainder();
+                let mut data = Vec::with_capacity(chunks.len() + usize::from(!rem.is_empty()));
+                data.extend(chunks.map($fx::from_slice));
+
+                let valid_lanes_last_chunk = if rem.is_empty() {
+                    $lanes
                 } else {
-                    $lanes - remainder
+                    let mut tail = [0.; $lanes];
+                    tail[..rem.len()].copy_from_slice(rem);
+                    data.push($fx::from_array(tail));
+                    rem.len()
                 };
-
-                let mut padded = Vec::with_capacity(vals.len() + padding_needed);
-                padded.extend_from_slice(vals);
-                padded.extend((0..padding_needed).map(|_| 0.));
-
-                // Now `padded.len()` is a multiple of x, so chunks_exact(x) will consume it fully.
-                let data = padded
-                    .chunks_exact($lanes)
-                    .map($fx::from_slice)
-                    .collect();
-
-                let valid_lanes_last_chunk = if remainder == 0 { $lanes } else { remainder };
 
                 (data, valid_lanes_last_chunk)
             }
@@ -542,23 +525,23 @@ pub fn pack_slice<T, const LANES: usize>(vals: &[T]) -> (Vec<[T; LANES]>, usize)
 where
     T: Copy + Clone + Default,
 {
-    let remainder = vals.len() % LANES;
-    let padding_needed = if remainder == 0 { 0 } else { LANES - remainder };
+    let chunks = vals.chunks_exact(LANES);
+    let rem = chunks.remainder();
+    let mut data = Vec::with_capacity(chunks.len() + usize::from(!rem.is_empty()));
+    data.extend(chunks.map(|chunk| {
+        let mut arr = [T::default(); LANES];
+        arr.copy_from_slice(chunk);
+        arr
+    }));
 
-    let mut padded = Vec::with_capacity(vals.len() + padding_needed);
-    padded.extend_from_slice(vals);
-    padded.extend((0..padding_needed).map(|_| T::default()));
-
-    let data = padded
-        .chunks_exact(LANES)
-        .map(|chunk| {
-            let mut arr = [T::default(); LANES];
-            arr.clone_from_slice(chunk);
-            arr
-        })
-        .collect();
-
-    let valid_lanes_last_chunk = if remainder == 0 { LANES } else { remainder };
+    let valid_lanes_last_chunk = if rem.is_empty() {
+        LANES
+    } else {
+        let mut tail = [T::default(); LANES];
+        tail[..rem.len()].copy_from_slice(rem);
+        data.push(tail);
+        rem.len()
+    };
 
     (data, valid_lanes_last_chunk)
 }
@@ -568,22 +551,23 @@ pub fn pack_slice_noncopy<T, const LANES: usize>(vals: &[T]) -> (Vec<[T; LANES]>
 where
     T: Clone + Default,
 {
-    let remainder = vals.len() % LANES;
-    let valid_lanes_last = if remainder == 0 { LANES } else { remainder };
+    let chunks = vals.chunks_exact(LANES);
+    let rem = chunks.remainder();
+    let mut data = Vec::with_capacity(chunks.len() + usize::from(!rem.is_empty()));
+    data.extend(chunks.map(|chunk| from_fn(|i| chunk[i].clone())));
 
-    let padding_needed = if remainder == 0 { 0 } else { LANES - remainder };
-
-    let mut padded: Vec<T> = vals.to_vec(); // clone all T
-    padded.reserve(padding_needed);
-    padded.extend((0..padding_needed).map(|_| T::default()));
-
-    let data: Vec<[T; LANES]> = padded
-        .chunks_exact(LANES)
-        .map(|chunk| {
-            // for each index 0..LANES, clone chunk[i] into the array
-            from_fn(|i| chunk[i].clone())
-        })
-        .collect();
+    let valid_lanes_last = if rem.is_empty() {
+        LANES
+    } else {
+        data.push(from_fn(|i| {
+            if i < rem.len() {
+                rem[i].clone()
+            } else {
+                T::default()
+            }
+        }));
+        rem.len()
+    };
 
     (data, valid_lanes_last)
 }

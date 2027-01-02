@@ -104,7 +104,7 @@ macro_rules! packed {
             pub fn splat(val: $f) -> Self {
                 Self([val; $n])
             }
-            #[inline]
+            #[inline(always)]
             pub fn sqrt(&self) -> Self {
                 Self($calc::<$n, 4>(self.0, self.0))
             }
@@ -276,14 +276,16 @@ packed!(f64x8, f64x8Mask, f64, 8, calc_f64);
 
 #[inline(always)]
 fn calc_f32<const N: usize, const OP: u8>(a: [f32; N], b: [f32; N]) -> [f32; N] {
-    // Inline lane arithmetic so a dispatched kernel can keep values in registers.
+    // Inline lane arithmetic (and 256-bit sqrt) so dispatched kernels stay in registers.
+    // Keep 512-bit sqrt on the explicit AVX-512 path to avoid strided gather vectorization.
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if OP < 4 {
+    if OP < 4 || (OP == 4 && N <= 8) {
         return from_fn(|i| match OP {
             0 => a[i] + b[i],
             1 => a[i] - b[i],
             2 => a[i] * b[i],
-            _ => a[i] / b[i],
+            3 => a[i] / b[i],
+            _ => a[i].sqrt(),
         });
     }
 
@@ -312,14 +314,16 @@ fn calc_f32<const N: usize, const OP: u8>(a: [f32; N], b: [f32; N]) -> [f32; N] 
 
 #[inline(always)]
 fn calc_f64<const N: usize, const OP: u8>(a: [f64; N], b: [f64; N]) -> [f64; N] {
-    // Inline lane arithmetic so a dispatched kernel can keep values in registers.
+    // Inline lane arithmetic (and 256-bit sqrt) so dispatched kernels stay in registers.
+    // Keep 512-bit sqrt on the explicit AVX-512 path to avoid strided gather vectorization.
     #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
-    if OP < 4 {
+    if OP < 4 || (OP == 4 && N <= 4) {
         return from_fn(|i| match OP {
             0 => a[i] + b[i],
             1 => a[i] - b[i],
             2 => a[i] * b[i],
-            _ => a[i] / b[i],
+            3 => a[i] / b[i],
+            _ => a[i].sqrt(),
         });
     }
 
